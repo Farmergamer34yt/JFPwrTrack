@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JFPwrTrack</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 44px; height: 44px; border-radius: 10px; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .val { font-size: 1.7rem; font-weight: 700; margin-top: 6px; }
+    .green { color: var(--green); }
+    .accent { color: var(--accent); }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button, input { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; }
+    button { cursor: pointer; }
+    button.active, button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+    canvas { width: 100%; height: 240px; display: block; margin-top: 10px; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #1e293b; color: var(--accent); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="/static/icon.svg" alt="JFPwrTrack icon" />
+        <div>
+          <h1>JFPwrTrack</h1>
+          <div class="sub">Power telemetry &amp; cost estimator · <span id="modePill" class="pill">loading</span></div>
+        </div>
+      </div>
+      <div class="controls">
+        <button data-h="1">1h</button>
+        <button data-h="24" class="active">24h</button>
+        <button data-h="168">7d</button>
+        <button data-h="720">30d</button>
+        <a id="csvLink" href="/api/export.csv?hours=168"><button>Export CSV</button></a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card"><div class="label">Current Draw</div><div class="val accent" id="nowW">-- W</div><div class="sub" id="breakdown">GPU -- · CPU -- · Base --</div></div>
+      <div class="card"><div class="label">Window Energy</div><div class="val" id="winKwh">-- kWh</div><div class="sub" id="winCost">Est. $0.00</div></div>
+      <div class="card"><div class="label">Est. Monthly Cost</div><div class="val green" id="moCost">$0.00</div><div class="sub" id="moKwh">-- kWh / mo</div></div>
+      <div class="card"><div class="label">Est. Annual Cost</div><div class="val" id="yrCost">$0.00</div><div class="sub" id="peakW">Peak -- W</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom: 18px;">
+      <div class="label">Power History (Watts)</div>
+      <canvas id="chart" width="1020" height="240"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="label">Tariff &amp; Estimation Settings</div>
+      <form id="cfgForm" class="form-grid">
+        <label>Rate ($ / kWh)<input name="rate_per_kwh" type="number" step="0.001" required /></label>
+        <label>Peak Multiplier<input name="peak_multiplier" type="number" step="0.05" required /></label>
+        <label>Base Idle Watts<input name="base_idle_watts" type="number" step="1" required /></label>
+        <label>CPU Max Est. Watts<input name="cpu_max_watts" type="number" step="1" required /></label>
+        <label>Override TTL (sec)<input name="external_override_ttl_sec" type="number" step="5" required /></label>
+        <label>Currency<input name="currency" type="text" required /></label>
+      </form>
+      <div style="margin-top: 12px; display: flex; gap: 10px; align-items: center;">
+        <button class="primary" form="cfgForm" type="submit">Save Settings</button>
+        <span class="sub" id="cfgStatus"></span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentHours = 24;
+    let cfgCache = null;
+
+    function drawChart(series) {
+      const c = document.getElementById("chart");
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (!series || series.length < 2) return;
+      const vals = series.map(s => s.total_watts);
+      const maxV = Math.max(...vals) * 1.15 || 100;
+      const minV = 0;
+      const pad = 18;
+      const w = c.width - pad * 2;
+      const h = c.height - pad * 2;
+
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      series.forEach((pt, i) => {
+        const x = pad + (i / (series.length - 1)) * w;
+        const y = pad + h - ((pt.total_watts - minV) / (maxV - minV)) * h;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function loadConfig() {
+      const r = await fetch("/api/config");
+      cfgCache = await r.json();
+      const form = document.getElementById("cfgForm");
+      for (const [k, v] of Object.entries(cfgCache)) {
+        if (form.elements[k]) form.elements[k].value = v;
+      }
+    }
+
+    async function refresh() {
+      const r = await fetch(`/api/summary?hours=${currentHours}`);
+      const d = await r.json();
+      const sym = d.currency === "USD" ? "$" : d.currency + " ";
+      const latest = d.latest;
+
+      document.getElementById("modePill").textContent = latest ? latest.source_mode : "sampling";
+      document.getElementById("nowW").textContent = latest ? `${latest.total_watts.toFixed(1)} W` : "-- W";
+      document.getElementById("breakdown").textContent = latest
+        ? `GPU ${latest.gpu_watts.toFixed(1)}W · CPU ${latest.cpu_est_watts.toFixed(1)}W · Base ${latest.sys_est_watts.toFixed(1)}W`
+        : "Waiting for first sample";
+      document.getElementById("winKwh").textContent = `${d.window_kwh.toFixed(3)} kWh`;
+      document.getElementById("winCost").textContent = `Est. ${sym}${d.window_cost.toFixed(2)} (${currentHours}h)`;
+      document.getElementById("moCost").textContent = `${sym}${d.projected_monthly_cost.toFixed(2)}`;
+      document.getElementById("moKwh").textContent = `${d.projected_monthly_kwh.toFixed(1)} kWh / mo`;
+      document.getElementById("yrCost").textContent = `${sym}${d.projected_annual_cost.toFixed(2)}`;
+      document.getElementById("peakW").textContent = `Peak ${d.peak_watts.toFixed(1)} W`;
+      document.getElementById("csvLink").href = `/api/export.csv?hours=${Math.max(currentHours, 168)}`;
+      drawChart(d.series);
+    }
+
+    document.querySelectorAll("button[data-h]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("button[data-h]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentHours = Number(btn.dataset.h);
+        refresh();
+      });
+    });
+
+    document.getElementById("cfgForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const body = {
+        rate_per_kwh: Number(fd.get("rate_per_kwh")),
+        peak_multiplier: Number(fd.get("peak_multiplier")),
+        base_idle_watts: Number(fd.get("base_idle_watts")),
+        cpu_max_watts: Number(fd.get("cpu_max_watts")),
+        external_override_ttl_sec: Number(fd.get("external_override_ttl_sec")),
+        currency: String(fd.get("currency")).trim() || "USD",
+        use_estimated_system: cfgCache ? cfgCache.use_estimated_system : true,
+      };
+      const res = await fetch("/api/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      document.getElementById("cfgStatus").textContent = res.ok ? "Saved" : "Error saving";
+      refresh();
+    });
+
+    loadConfig().then(refresh);
+    setInterval(refresh, 15000);
+  </script>
+</body>
+</html>
