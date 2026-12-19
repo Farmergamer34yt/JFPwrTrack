@@ -1,0 +1,38 @@
+name: jfpwrtrack
+
+services:
+  jfpwrtrack:
+    image: ghcr.io/farmergamer34yt/jfpwrtrack:latest
+    container_name: jfpwrtrack
+    restart: unless-stopped
+    ports:
+      - "8480:8480"
+    environment:
+      - TZ=America/Denver
+      - SAMPLE_INTERVAL_SEC=15
+      - DATA_DIR=/data
+    volumes:
+      - /DATA/AppData/jfpwrtrack:/data
+      - /sys/class/powercap:/sys/class/powercap:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    x-casaos:
+      architectures:
+        - amd64
+      main: jfpwrtrack
+      author: Farmergamer34yt
+      category: Utilities
+      icon: https://raw.githubusercontent.com/Farmergamer34yt/JFPwrTrack/main/app/static/icon.svg
+      port_map: "8480"
+      scheme: http
+      title:
+        en_us: JFPwrTrack
+      tagline:
+        en_us: Server power telemetry & cost estimator
+      description:
+        en_us: Tracks GPU/CPU/system power draw, ingests smart-plug webhooks, stores SQLite kWh history, and estimates monthly/annual electricity costs.
